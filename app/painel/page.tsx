@@ -112,7 +112,7 @@ export default function Painel() {
 }
 
 function PainelConteudo() {
-  const [tab, setTab] = useState<"part" | "grupos" | "jogos" | "clube">("part");
+  const [tab, setTab] = useState<"part" | "grupos" | "jogos" | "clube" | "sorteios">("part");
   const [inscricoes, setInscricoes] = useState<Insc[]>([]);
   const [grupos, setGrupos] = useState<Grupos>({ C: [], D: [] });
   const [results, setResults] = useState<Record<string, number>>({});
@@ -120,6 +120,23 @@ function PainelConteudo() {
   const [toast, setToast] = useState("");
   const [atletas, setAtletas] = useState<Atleta[]>([]);
   const [buscaClube, setBuscaClube] = useState("");
+
+  // ===== SORTEIOS =====
+  type Numero = { inscricao_id: string; numero: number };
+  type Brinde = {
+    id: string; nome: string; patrocinador: string | null;
+    ganhadora_id: string | null; ganhadora_nome: string | null;
+    ganhadora_numero: number | null; sorteado_em: string | null;
+    ordem: number; created_at: string;
+  };
+  const [numeros, setNumeros] = useState<Numero[]>([]);
+  const [brindes, setBrindes] = useState<Brinde[]>([]);
+  const [novoBrindeNome, setNovoBrindeNome] = useState("");
+  const [novoBrindePatroc, setNovoBrindePatroc] = useState("");
+  const [sorteando, setSorteando] = useState<string | null>(null);
+  const [resultadoSorteio, setResultadoSorteio] = useState<{
+    brinde: string; ganhadora: string; numero: number;
+  } | null>(null);
 
   async function carregar() {
     const { data: ins } = await supabase.from("inscricoes").select("*").order("created_at");
@@ -136,6 +153,14 @@ function PainelConteudo() {
     const { data: atl, error: errAtl } = await supabase
       .from("atletas").select("*").order("created_at", { ascending: false });
     if (!errAtl) setAtletas((atl as Atleta[]) || []);
+
+    // Sorteios (podem não existir ainda se as tabelas não foram criadas)
+    const { data: nums } = await supabase
+      .from("sorteio_numeros").select("*").order("numero");
+    if (nums) setNumeros(nums as Numero[]);
+    const { data: brs } = await supabase
+      .from("brindes").select("*").order("ordem").order("created_at");
+    if (brs) setBrindes(brs as Brinde[]);
   }
 
   useEffect(() => {
@@ -144,9 +169,114 @@ function PainelConteudo() {
       .on("postgres_changes", { event: "*", schema: "public", table: "inscricoes" }, carregar)
       .on("postgres_changes", { event: "*", schema: "public", table: "estado" }, carregar)
       .on("postgres_changes", { event: "*", schema: "public", table: "atletas" }, carregar)
+      .on("postgres_changes", { event: "*", schema: "public", table: "sorteio_numeros" }, carregar)
+      .on("postgres_changes", { event: "*", schema: "public", table: "brindes" }, carregar)
       .subscribe();
     return () => { supabase.removeChannel(ch); };
   }, []);
+
+  // ===== LÓGICA DE SORTEIO =====
+  async function gerarNumeros() {
+    const confirmadas = inscricoes.filter(p => p.status === "pago");
+    if (confirmadas.length === 0) return mostrarToast("Nenhuma atleta confirmada.");
+
+    if (numeros.length > 0) {
+      if (!confirm("Já existem números gerados. Deseja REGERAR? Isso vai apagar os números atuais e os sorteios já feitos serão perdidos."))
+        return;
+      await supabase.from("brindes").update({
+        ganhadora_id: null, ganhadora_nome: null, ganhadora_numero: null, sorteado_em: null
+      }).not("id", "is", null);
+      await supabase.from("sorteio_numeros").delete().not("inscricao_id", "is", null);
+    }
+
+    // Embaralha as inscrições e atribui número 1..N
+    const embaralhadas = [...confirmadas].sort(() => Math.random() - 0.5);
+    const linhas = embaralhadas.map((p, i) => ({
+      inscricao_id: p.id, numero: i + 1
+    }));
+    const { error } = await supabase.from("sorteio_numeros").insert(linhas);
+    if (error) return mostrarToast("Erro: " + error.message);
+    mostrarToast(`${linhas.length} número(s) atribuído(s).`);
+  }
+
+  async function adicionarBrinde() {
+    if (!novoBrindeNome.trim()) return mostrarToast("Informe o nome do brinde.");
+    const ordem = (brindes[brindes.length - 1]?.ordem ?? 0) + 1;
+    const { error } = await supabase.from("brindes").insert({
+      nome: novoBrindeNome.trim(),
+      patrocinador: novoBrindePatroc.trim() || null,
+      ordem,
+    });
+    if (error) return mostrarToast("Erro: " + error.message);
+    setNovoBrindeNome(""); setNovoBrindePatroc("");
+    mostrarToast("Brinde adicionado!");
+  }
+
+  async function removerBrinde(id: string, nome: string) {
+    if (!confirm(`Remover brinde "${nome}"?`)) return;
+    const { error } = await supabase.from("brindes").delete().eq("id", id);
+    if (error) return mostrarToast("Erro: " + error.message);
+  }
+
+  async function sortearBrinde(brinde: Brinde) {
+    // Elegíveis = atletas com número E que ainda NÃO ganharam nenhum brinde
+    const jaGanharam = new Set(
+      brindes.filter(b => b.ganhadora_id).map(b => b.ganhadora_id!)
+    );
+    const elegiveis = numeros.filter(n => !jaGanharam.has(n.inscricao_id));
+
+    if (elegiveis.length === 0)
+      return mostrarToast("Todas as atletas já ganharam. Adicione mais atletas ou acabou!");
+
+    setSorteando(brinde.id);
+
+    // Animação: embaralha nomes por 2.5s
+    const dur = 2500;
+    const startedAt = Date.now();
+    const interval = setInterval(() => {
+      const rnd = elegiveis[Math.floor(Math.random() * elegiveis.length)];
+      const atleta = inscricoes.find(p => p.id === rnd.inscricao_id);
+      if (atleta) {
+        setResultadoSorteio({
+          brinde: brinde.nome, ganhadora: atleta.nome, numero: rnd.numero,
+        });
+      }
+      if (Date.now() - startedAt >= dur) {
+        clearInterval(interval);
+        finalizarSorteio(brinde, elegiveis);
+      }
+    }, 80);
+  }
+
+  async function finalizarSorteio(brinde: Brinde, elegiveis: Numero[]) {
+    const sorteada = elegiveis[Math.floor(Math.random() * elegiveis.length)];
+    const atleta = inscricoes.find(p => p.id === sorteada.inscricao_id);
+    if (!atleta) return;
+
+    setResultadoSorteio({
+      brinde: brinde.nome, ganhadora: atleta.nome, numero: sorteada.numero,
+    });
+
+    const { error } = await supabase.from("brindes").update({
+      ganhadora_id: sorteada.inscricao_id,
+      ganhadora_nome: atleta.nome,
+      ganhadora_numero: sorteada.numero,
+      sorteado_em: new Date().toISOString(),
+    }).eq("id", brinde.id);
+
+    if (error) mostrarToast("Erro ao salvar: " + error.message);
+    setSorteando(null);
+  }
+
+  async function resetarBrinde(brinde: Brinde) {
+    if (!confirm(`Desfazer sorteio do brinde "${brinde.nome}"? ${brinde.ganhadora_nome} perderá o brinde.`))
+      return;
+    const { error } = await supabase.from("brindes").update({
+      ganhadora_id: null, ganhadora_nome: null, ganhadora_numero: null, sorteado_em: null,
+    }).eq("id", brinde.id);
+    if (error) return mostrarToast("Erro: " + error.message);
+    mostrarToast("Sorteio desfeito.");
+  }
 
   async function removerAtleta(id: string, nome: string) {
     if (!confirm(`Remover ${nome} do Clube?`)) return;
@@ -312,6 +442,7 @@ function PainelConteudo() {
           { k: "part", l: "Participantes" },
           { k: "grupos", l: "Grupos" },
           { k: "jogos", l: "Jogos & Ranking" },
+          { k: "sorteios", l: "🎁 Sorteios" },
           { k: "clube", l: "💛 Comunidade" },
         ].map((t) => (
           <button
@@ -696,7 +827,220 @@ function PainelConteudo() {
             )}
           </div>
         )}
+
+        {tab === "sorteios" && (() => {
+          const confirmadas = inscricoes.filter(p => p.status === "pago");
+          const jaGanharam = new Set(brindes.filter(b => b.ganhadora_id).map(b => b.ganhadora_id!));
+          const disponiveis = numeros.filter(n => !jaGanharam.has(n.inscricao_id)).length;
+          // Mapa id -> numero
+          const mapaNum = new Map(numeros.map(n => [n.inscricao_id, n.numero]));
+          const atletasComNumero = confirmadas
+            .map(p => ({ ...p, numero: mapaNum.get(p.id) }))
+            .filter(p => p.numero !== undefined)
+            .sort((a, b) => (a.numero as number) - (b.numero as number));
+
+          return (
+            <div className="space-y-5">
+              {/* HEADER */}
+              <div className="bg-white rounded-3xl p-5 shadow-lg">
+                <h2 className="font-display text-2xl font-extrabold text-azul">🎁 Sorteios</h2>
+                <p className="text-sm text-azul/70 mt-1">
+                  Sorteio entre as atletas <b>confirmadas</b> (Cat. C + Cat. D). Cada atleta ganha no máximo 1 brinde.
+                </p>
+                <div className="grid grid-cols-3 gap-3 mt-5">
+                  <Stat titulo="Confirmadas" valor={String(confirmadas.length)} />
+                  <Stat titulo="Com número" valor={String(numeros.length)} />
+                  <Stat titulo="Disponíveis" valor={String(disponiveis)} sub={`${jaGanharam.size} já ganharam`} />
+                </div>
+                <div className="mt-5 flex gap-2 flex-wrap">
+                  <button
+                    onClick={gerarNumeros}
+                    disabled={confirmadas.length === 0}
+                    className="bg-laranja hover:bg-laranja-600 text-white font-bold px-5 py-3 rounded-xl disabled:opacity-50"
+                  >
+                    {numeros.length === 0 ? "🎲 Gerar números" : "🔄 Regerar números"}
+                  </button>
+                </div>
+              </div>
+
+              {/* ADICIONAR BRINDE */}
+              <div className="bg-white rounded-3xl p-5 shadow-lg">
+                <h3 className="font-display text-xl font-extrabold text-azul mb-3">Adicionar brinde</h3>
+                <div className="grid md:grid-cols-5 gap-2">
+                  <input
+                    value={novoBrindeNome}
+                    onChange={e => setNovoBrindeNome(e.target.value)}
+                    placeholder="Nome do brinde (ex: Raquete XYZ)"
+                    className="md:col-span-2 px-4 py-3 bg-creme border-2 border-azul/10 rounded-xl text-azul font-medium focus:outline-none focus:border-laranja"
+                  />
+                  <input
+                    value={novoBrindePatroc}
+                    onChange={e => setNovoBrindePatroc(e.target.value)}
+                    placeholder="Patrocinador (opcional)"
+                    className="md:col-span-2 px-4 py-3 bg-creme border-2 border-azul/10 rounded-xl text-azul font-medium focus:outline-none focus:border-laranja"
+                  />
+                  <button
+                    onClick={adicionarBrinde}
+                    className="bg-azul hover:bg-azul-600 text-white font-bold px-5 py-3 rounded-xl"
+                  >
+                    + Adicionar
+                  </button>
+                </div>
+              </div>
+
+              {/* LISTA DE BRINDES */}
+              <div className="bg-white rounded-3xl p-5 shadow-lg">
+                <h3 className="font-display text-xl font-extrabold text-azul mb-3">
+                  Brindes ({brindes.length})
+                </h3>
+                {brindes.length === 0 ? (
+                  <p className="text-center text-azul/60 text-sm py-6">
+                    Nenhum brinde cadastrado ainda. Adicione acima pra começar.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {brindes.map((b, i) => {
+                      const sorteado = !!b.ganhadora_id;
+                      return (
+                        <div
+                          key={b.id}
+                          className={`rounded-2xl p-4 border-2 ${
+                            sorteado
+                              ? "bg-emerald-50 border-emerald-300"
+                              : "bg-creme border-azul/10"
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-3 flex-wrap">
+                            <div className="flex-1 min-w-0">
+                              <div className="font-display font-extrabold text-azul text-lg">
+                                {i + 1}. {b.nome}
+                              </div>
+                              {b.patrocinador && (
+                                <div className="text-xs text-azul/60 mt-0.5">
+                                  Oferecido por: <b>{b.patrocinador}</b>
+                                </div>
+                              )}
+                              {sorteado ? (
+                                <div className="mt-2 text-sm text-emerald-700 font-bold">
+                                  ✓ Sorteado para <b>{b.ganhadora_nome}</b> (nº {b.ganhadora_numero})
+                                </div>
+                              ) : (
+                                <div className="mt-2 text-xs text-azul/50">
+                                  Pendente de sorteio
+                                </div>
+                              )}
+                            </div>
+                            <div className="flex gap-2 flex-wrap">
+                              {!sorteado && (
+                                <button
+                                  onClick={() => sortearBrinde(b)}
+                                  disabled={sorteando !== null || numeros.length === 0 || disponiveis === 0}
+                                  className="bg-laranja hover:bg-laranja-600 text-white font-bold px-5 py-2.5 rounded-xl text-sm disabled:opacity-50"
+                                >
+                                  🎲 Sortear
+                                </button>
+                              )}
+                              {sorteado && (
+                                <button
+                                  onClick={() => resetarBrinde(b)}
+                                  className="bg-white border-2 border-azul/15 text-azul/70 font-bold px-4 py-2 rounded-xl text-xs"
+                                >
+                                  ↩ Desfazer
+                                </button>
+                              )}
+                              <button
+                                onClick={() => removerBrinde(b.id, b.nome)}
+                                className="bg-white border-2 border-pink/20 text-pink-500 font-bold px-3 py-2 rounded-xl text-xs"
+                              >
+                                🗑
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {numeros.length === 0 && brindes.length > 0 && (
+                  <div className="mt-4 p-3 rounded-xl bg-amarelo/15 border border-amarelo/40 text-xs text-azul/85">
+                    ⚠️ Gere os números das atletas confirmadas antes de sortear.
+                  </div>
+                )}
+              </div>
+
+              {/* LISTA DE NÚMEROS */}
+              {atletasComNumero.length > 0 && (
+                <div className="bg-white rounded-3xl p-5 shadow-lg">
+                  <h3 className="font-display text-xl font-extrabold text-azul mb-3">
+                    Números das atletas ({atletasComNumero.length})
+                  </h3>
+                  <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-2">
+                    {atletasComNumero.map((p: any) => {
+                      const ganhou = jaGanharam.has(p.id);
+                      return (
+                        <div
+                          key={p.id}
+                          className={`p-3 rounded-xl border-2 ${
+                            ganhou
+                              ? "bg-emerald-50 border-emerald-300"
+                              : "bg-creme border-azul/10"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            <div className="font-display font-extrabold text-laranja text-lg min-w-[32px]">
+                              {p.numero}
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="text-sm font-bold text-azul truncate">{p.nome}</div>
+                              <div className="text-[10px] text-azul/60">
+                                Cat. {p.categoria}{ganhou && " · 🎁 ganhou"}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </div>
+
+      {/* MODAL DE SORTEIO (overlay animado) */}
+      {resultadoSorteio && (
+        <div
+          className="fixed inset-0 bg-azul-700/80 flex items-center justify-center p-4 z-50"
+          onClick={() => !sorteando && setResultadoSorteio(null)}
+        >
+          <div className="bg-white rounded-3xl p-8 max-w-md w-full text-center shadow-2xl anim-in">
+            <div className="text-6xl mb-3">🎁</div>
+            <div className="text-xs font-bold uppercase tracking-widest text-laranja">
+              {sorteando ? "Sorteando…" : "Ganhadora!"}
+            </div>
+            <h2 className="font-display text-2xl font-extrabold text-azul mt-2">
+              {resultadoSorteio.brinde}
+            </h2>
+            <div className={`mt-6 ${sorteando ? "animate-pulse" : ""}`}>
+              <div className="font-display text-7xl font-extrabold text-laranja">
+                #{resultadoSorteio.numero}
+              </div>
+              <div className="mt-2 font-display text-3xl font-extrabold text-azul">
+                {resultadoSorteio.ganhadora}
+              </div>
+            </div>
+            {!sorteando && (
+              <button
+                onClick={() => setResultadoSorteio(null)}
+                className="mt-8 bg-laranja hover:bg-laranja-600 text-white font-bold px-6 py-3 rounded-xl"
+              >
+                Fechar
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-azul text-white px-5 py-3 rounded-full font-bold text-sm shadow-xl anim-in">
