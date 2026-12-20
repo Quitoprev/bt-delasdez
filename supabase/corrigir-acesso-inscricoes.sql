@@ -8,6 +8,23 @@
 -- inscrições, grupos e resultados.
 -- =====================================================================
 
+-- 0) Tabela e função de admins (o mesmo que está no clube_gamificacao.sql).
+--    Se já existirem, nada muda.
+create table if not exists public.admins (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  criado_em timestamptz not null default now()
+);
+alter table public.admins enable row level security;
+
+create or replace function public.is_admin()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.admins where user_id = auth.uid())
+$$;
+
+drop policy if exists "admin ve admins" on public.admins;
+create policy "admin ve admins" on public.admins
+  for select using (public.is_admin());
+
 -- 1) ANTES de tudo: garanta que o seu login do painel é admin
 --    (troque pelo e-mail que você usa no /painel). Se já fez, não repete.
 insert into public.admins (user_id)
