@@ -11,6 +11,9 @@ app/clube/                       → as telas (site.com/clube)
 public/clube/logo-btdelas.png    → logo (recortado do print; troque pelo original em alta se tiver)
 ```
 
+
+> **Atenção:** o banco já tem uma tabela `atletas`, que é a lista de membras do `/cadastro` usada no `/painel`. Por isso o Clube usa a tabela própria `clube_atletas`. Não renomeie nenhuma das duas.
+
 ## Telas
 
 | Endereço | O que faz |
@@ -48,7 +51,7 @@ public/clube/logo-btdelas.png    → logo (recortado do print; troque pelo origi
 - **Torneio BT Delas: 5 pts**, lançados pela organização:
   ```sql
   select public.lancar_pontos_torneio(
-    array(select id from public.atletas where whatsapp in ('82999990000','82988880000')),
+    array(select id from public.clube_atletas where whatsapp in ('82999990000','82988880000')),
     '2026-12-13', 'Super 8 — 13/12');
   ```
   Se rodar duas vezes, não duplica.
