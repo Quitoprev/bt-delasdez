@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import Image from "next/image";
 import { supabase } from "@/lib/supabase";
+import Parcerias from "@/components/painel/Parcerias";
 import { TORNEIO, TEMPLATE } from "@/lib/torneio";
 
 type Insc = {
@@ -112,7 +113,7 @@ export default function Painel() {
 }
 
 function PainelConteudo() {
-  const [tab, setTab] = useState<"part" | "grupos" | "jogos" | "clube" | "sorteios">("part");
+  const [tab, setTab] = useState<"part" | "grupos" | "jogos" | "clube" | "sorteios" | "parcerias">("part");
   const [inscricoes, setInscricoes] = useState<Insc[]>([]);
   const [grupos, setGrupos] = useState<Grupos>({ C: [], D: [] });
   const [results, setResults] = useState<Record<string, number>>({});
@@ -444,6 +445,7 @@ function PainelConteudo() {
           { k: "jogos", l: "Jogos & Ranking" },
           { k: "sorteios", l: "🎁 Sorteios" },
           { k: "clube", l: "💛 Comunidade" },
+          { k: "parcerias", l: "🤝 Parcerias" },
         ].map((t) => (
           <button
             key={t.k}
@@ -701,6 +703,8 @@ function PainelConteudo() {
             )}
           </div>
         )}
+
+        {tab === "parcerias" && <Parcerias aviso={mostrarToast} />}
 
         {tab === "clube" && (
           <div className="bg-white rounded-3xl p-5 shadow-lg">
