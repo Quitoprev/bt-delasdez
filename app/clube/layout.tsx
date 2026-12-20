@@ -65,6 +65,7 @@ function Guarda({ children }: { children: ReactNode }) {
 function MenuInferior({ rota }: { rota: string }) {
   const itens = [
     { href: '/clube', rotulo: 'Início', icone: '🏠' },
+    { href: '/clube/torneios', rotulo: 'Torneios', icone: '🎾' },
     { href: '/clube/ranking', rotulo: 'Ranking', icone: '🏆' },
     { href: '/clube/checkin', rotulo: 'Check-in', icone: '📸', destaque: true },
     { href: '/clube/parcerias', rotulo: 'Parcerias', icone: '🎁' },
@@ -72,7 +73,7 @@ function MenuInferior({ rota }: { rota: string }) {
   ]
   return (
     <nav className="fixed inset-x-0 bottom-0 z-20 rounded-t-3xl bg-white pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_20px_#00000026]">
-      <div className="mx-auto grid max-w-lg grid-cols-5">
+      <div className="mx-auto grid max-w-lg grid-cols-6">
         {itens.map((i) => {
           const ativo = i.href === '/clube' ? rota === i.href : rota.startsWith(i.href)
           if (i.destaque)
