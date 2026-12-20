@@ -78,6 +78,17 @@ create trigger on_auth_user_created_atleta
   after insert on auth.users
   for each row execute function public.criar_perfil_atleta();
 
+-- Quem já se cadastrou no Clube antes deste arquivo rodar ganha o perfil agora
+insert into public.clube_atletas (id, nome, apelido, whatsapp, categoria)
+select u.id,
+       coalesce(nullif(u.raw_user_meta_data->>'nome',''), split_part(u.email,'@',1)),
+       nullif(u.raw_user_meta_data->>'apelido',''),
+       nullif(u.raw_user_meta_data->>'whatsapp',''),
+       nullif(u.raw_user_meta_data->>'categoria','')
+from auth.users u
+where u.raw_user_meta_data ? 'nome'
+on conflict (id) do nothing;
+
 -- ---------------------------------------------------------------------
 -- 2. Tipos de atividade (pontos editáveis pelo painel)
 -- ---------------------------------------------------------------------
