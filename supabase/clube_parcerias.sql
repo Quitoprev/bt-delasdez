@@ -1,6 +1,6 @@
 -- =====================================================================
 -- CLUBE BT DELAS — Parcerias e descontos exclusivos
--- Rodar DEPOIS do clube_gamificacao.sql (usa is_admin() e atletas).
+-- Rodar DEPOIS do clube_gamificacao.sql (usa is_admin() e clube_atletas).
 -- =====================================================================
 
 create table if not exists public.parceiros (
@@ -41,7 +41,7 @@ create policy "admin gerencia parceiros" on public.parceiros
 create table if not exists public.resgates (
   id          bigserial primary key,
   parceiro_id int  not null references public.parceiros(id) on delete cascade,
-  atleta_id   uuid not null references public.atletas(id) on delete cascade default auth.uid(),
+  atleta_id   uuid not null references public.clube_atletas(id) on delete cascade default auth.uid(),
   criado_em   timestamptz not null default now()
 );
 create index if not exists resgates_parceiro on public.resgates (parceiro_id, criado_em);

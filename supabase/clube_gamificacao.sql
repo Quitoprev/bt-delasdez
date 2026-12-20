@@ -31,7 +31,7 @@ create policy "admin ve admins" on public.admins
 -- ---------------------------------------------------------------------
 -- 1. Atletas (perfil do Clube, 1:1 com auth.users)
 -- ---------------------------------------------------------------------
-create table if not exists public.atletas (
+create table if not exists public.clube_atletas (
   id          uuid primary key references auth.users(id) on delete cascade,
   nome        text not null,
   apelido     text,
@@ -41,27 +41,27 @@ create table if not exists public.atletas (
   avatar_path text,
   criado_em   timestamptz not null default now()
 );
-alter table public.atletas enable row level security;
+alter table public.clube_atletas enable row level security;
 
-drop policy if exists "atleta ve o proprio perfil" on public.atletas;
-create policy "atleta ve o proprio perfil" on public.atletas
+drop policy if exists "atleta ve o proprio perfil" on public.clube_atletas;
+create policy "atleta ve o proprio perfil" on public.clube_atletas
   for select using (id = auth.uid() or public.is_admin());
 
-drop policy if exists "atleta edita o proprio perfil" on public.atletas;
-create policy "atleta edita o proprio perfil" on public.atletas
+drop policy if exists "atleta edita o proprio perfil" on public.clube_atletas;
+create policy "atleta edita o proprio perfil" on public.clube_atletas
   for update using (id = auth.uid()) with check (id = auth.uid());
 
 -- Perfil público (sem WhatsApp) para feed e ranking
 create or replace view public.perfis_publicos as
   select id, nome, apelido, instagram, categoria, avatar_path
-  from public.atletas;
+  from public.clube_atletas;
 grant select on public.perfis_publicos to authenticated;
 
 -- Cria o perfil automaticamente quando a atleta se cadastra
 create or replace function public.criar_perfil_atleta()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
-  insert into public.atletas (id, nome, apelido, whatsapp, categoria)
+  insert into public.clube_atletas (id, nome, apelido, whatsapp, categoria)
   values (
     new.id,
     coalesce(nullif(new.raw_user_meta_data->>'nome',''), split_part(new.email,'@',1)),
@@ -77,6 +77,17 @@ drop trigger if exists on_auth_user_created_atleta on auth.users;
 create trigger on_auth_user_created_atleta
   after insert on auth.users
   for each row execute function public.criar_perfil_atleta();
+
+-- Quem já se cadastrou no Clube antes deste arquivo rodar ganha o perfil agora
+insert into public.clube_atletas (id, nome, apelido, whatsapp, categoria)
+select u.id,
+       coalesce(nullif(u.raw_user_meta_data->>'nome',''), split_part(u.email,'@',1)),
+       nullif(u.raw_user_meta_data->>'apelido',''),
+       nullif(u.raw_user_meta_data->>'whatsapp',''),
+       nullif(u.raw_user_meta_data->>'categoria','')
+from auth.users u
+where u.raw_user_meta_data ? 'nome'
+on conflict (id) do nothing;
 
 -- ---------------------------------------------------------------------
 -- 2. Tipos de atividade (pontos editáveis pelo painel)
@@ -113,7 +124,7 @@ on conflict (slug) do nothing;
 -- ---------------------------------------------------------------------
 create table if not exists public.checkins (
   id        bigserial primary key,
-  atleta_id uuid not null references public.atletas(id) on delete cascade,
+  atleta_id uuid not null references public.clube_atletas(id) on delete cascade,
   tipo_id   int  not null references public.tipos_atividade(id),
   data      date not null default public.hoje_maceio(),
   pontos    int  not null default 0,
@@ -177,7 +188,7 @@ create policy "admin modera checkin" on public.checkins
 -- ---------------------------------------------------------------------
 create table if not exists public.curtidas (
   checkin_id bigint not null references public.checkins(id) on delete cascade,
-  atleta_id  uuid   not null references public.atletas(id) on delete cascade default auth.uid(),
+  atleta_id  uuid   not null references public.clube_atletas(id) on delete cascade default auth.uid(),
   criado_em  timestamptz not null default now(),
   primary key (checkin_id, atleta_id)
 );
@@ -200,7 +211,7 @@ create policy "atleta descurte" on public.curtidas
 -- ---------------------------------------------------------------------
 create table if not exists public.pontos_extras (
   id        bigserial primary key,
-  atleta_id uuid not null references public.atletas(id) on delete cascade,
+  atleta_id uuid not null references public.clube_atletas(id) on delete cascade,
   data      date not null default public.hoje_maceio(),
   pontos    int  not null,
   motivo    text not null,
@@ -305,7 +316,7 @@ language sql stable security definer set search_path = public as $$
            coalesce(d.dias,0)::bigint as dias_ativos,
            coalesce(db.dias_beach,0)::bigint as dias_beach,
            coalesce(b.bonus,0)::bigint as bonus
-    from public.atletas a
+    from public.clube_atletas a
     left join d  on d.atleta_id  = a.id
     left join db on db.atleta_id = a.id
     left join b  on b.atleta_id  = a.id
@@ -374,6 +385,6 @@ create policy "atleta troca a propria foto" on storage.objects
 --    select id from auth.users where email = 'SEU_EMAIL_AQUI';
 -- 2) Lançar 5 pts de torneio (exemplo):
 --    select public.lancar_pontos_torneio(
---      array(select id from public.atletas where whatsapp in ('82999990000','82988880000')),
+--      array(select id from public.clube_atletas where whatsapp in ('82999990000','82988880000')),
 --      '2026-12-13', 'Super 8 — 13/12');
 -- =====================================================================

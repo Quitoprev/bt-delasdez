@@ -40,7 +40,7 @@ export function SessaoProvider({ children }: { children: ReactNode }) {
       setPerfil(null)
       return
     }
-    const { data } = await supabase.from('atletas').select('*').eq('id', uid).maybeSingle()
+    const { data } = await supabase.from('clube_atletas').select('*').eq('id', uid).maybeSingle()
     setPerfil((data as Perfil) ?? null)
   }, [])
 

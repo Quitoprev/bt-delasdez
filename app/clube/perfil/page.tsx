@@ -47,7 +47,7 @@ export default function Perfil() {
     setMsg(null)
     setSalvando(true)
     const { error } = await supabase
-      .from('atletas')
+      .from('clube_atletas')
       .update({
         nome: f.nome.trim(),
         apelido: f.apelido.trim() || null,
